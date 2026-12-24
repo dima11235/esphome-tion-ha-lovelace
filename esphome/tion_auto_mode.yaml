@@ -302,11 +302,11 @@ globals:
   - id: timeout_recovery
     type: tion_timeout_recovery::Recovery
     restore_value: no
-    initial_value: '{}'
+    initial_value: 'tion_timeout_recovery::Recovery{}'
   - id: timeout_recovery_mode
     type: tion_timeout_recovery::Mode
     restore_value: no
-    initial_value: '{}'
+    initial_value: 'tion_timeout_recovery::Mode{}'
   # If restored true, conservatively hold the cooldown for an hour after boot.
   - id: timeout_recovery_blocked
     type: bool
