@@ -36,6 +36,17 @@ int main() {
     assert(!r.off(206001, m, true)); // Old timeout cannot justify later OFF.
   }
   {
+    Recovery r; auto m = mode(); r.begin(0, false); working(r, 120000, m);
+    r.timeout(123000, true, m);
+    assert(r.running(150000, m, false, true, 23) == Result::NONE);
+    assert(!r.off(151000, m, true)); // Valid ON/fan=0 also consumes the fault.
+    working(r, 200000, m); r.timeout(203000, true, m);
+    assert(r.off(230000, m, true));
+    assert(r.running(231000, m, false, true, 23) == Result::NONE);
+    assert(r.pending()); // ON/fan=0 is not a successful restart.
+    assert(r.running(232000, m, true, true, 23) == Result::CONFIRMED);
+  }
+  {
     Recovery r; auto m = mode(); r.begin(0, false);
     r.timeout(123000, true, m); assert(!r.off(150000, m, true)); // No running baseline.
     working(r, 160000, m); r.timeout(163000, false, m);

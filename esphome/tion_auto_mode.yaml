@@ -143,8 +143,11 @@ esphome:
                     id(power_mode).state && id(last_set_speed) > 0 &&
                     millis() >= id(fan_speed_settle_until) && id(tion_api).state().errors == 0;
                 id(timeout_recovery).timeout(millis(), eligible, mode);
-              } else if (state->power_state && state->fan_speed > 0) {
-                auto result = id(timeout_recovery).running(millis(), mode, state->errors == 0,
+              } else if (state->power_state) {
+                // Even ON/fan=0 proves communication recovered and consumes the
+                // fault token, but cannot confirm a successful restart.
+                auto result = id(timeout_recovery).running(millis(), mode,
+                    state->errors == 0 && state->fan_speed > 0,
                     state->heater_state, state->target_temperature);
                 if (result == tion_timeout_recovery::Result::CONFIRMED)
                   id(log_mode_change).execute("power recovery: confirmed");
