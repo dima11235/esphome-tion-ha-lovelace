@@ -91,11 +91,12 @@ substitutions:
   # Поднимать вручную при изменении логики пакета.
   tion_auto_mode_version: "2026.12.24.1"
 
+  # Автономный обход OFF после таймаута платы Tion.
+  timeout_off_recovery_enabled: "true"
+
   # Аварийный диапазон скоростей. Используется и как initial_value у
   # number.min/max_fan_speed, и как fallback в on_boot, если restore не вернул
   # состояние (см. NaN-guard ниже).
-  timeout_off_recovery_enabled: "true"
-
   default_min_fan_speed: "1"
   default_max_fan_speed: "2"
 
