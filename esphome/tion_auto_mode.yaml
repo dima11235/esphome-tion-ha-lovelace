@@ -93,6 +93,8 @@ substitutions:
 
   # Автономный обход OFF после таймаута платы Tion.
   timeout_off_recovery_enabled: "true"
+  # Intake packages loaded after auto-mode supply their optional target here.
+  timeout_recovery_intake_state: "false"
 
   # Аварийный диапазон скоростей. Используется и как initial_value у
   # number.min/max_fan_speed, и как fallback в on_boot, если restore не вернул
@@ -895,7 +897,7 @@ script:
               id(min_fan_speed).state, id(max_fan_speed).state,
               id(target_co2).state, id(heater_temperature).state,
               id(desired_heater_mode), id(silent_mode).state,
-              id(tion_air_intake_target).state, id(last_set_speed)};
+              ${timeout_recovery_intake_state}, id(last_set_speed)};
 
   - id: cancel_timeout_recovery
     mode: parallel

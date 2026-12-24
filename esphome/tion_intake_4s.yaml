@@ -48,6 +48,9 @@
 #   recirculation ON  → воздух рециркулирует → заслонка ЗАКРЫТА (indoor)
 #   recirculation OFF → воздух с улицы      → заслонка ОТКРЫТА (outdoor)
 
+substitutions:
+  timeout_recovery_intake_state: "id(tion_air_intake_target).state"
+
 globals:
   - id: tion_intake_fan_was_off
     type: bool
