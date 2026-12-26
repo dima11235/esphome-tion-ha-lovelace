@@ -13,6 +13,31 @@ static void working(Recovery &r, uint32_t now, const Mode &m) {
 }
 int main() {
   {
+    BootHeat b;
+    assert(!b.command()); // RESTORE_DEFAULT_OFF is not a request for FAN_ONLY.
+    b.setup_done();
+    assert(!b.adopt(false, true, 1, false)); // Bad frame cannot decide.
+    assert(!b.adopt(true, true, 0, false));
+    assert(b.adopt(true, true, 1, false)); // Trust first running HEAT or FAN_ONLY.
+    assert(!b.waiting());
+    assert(!b.adopt(true, true, 1, false)); // No bypass of later settle guards.
+  }
+  {
+    BootHeat b;
+    b.setup_done();
+    assert(b.command()); // Explicit request before first hardware reply.
+    assert(!b.adopt(true, true, 1, false));
+    BootHeat pending;
+    pending.setup_done();
+    assert(!pending.adopt(true, true, 1, true)); // Keep real deferred command.
+    assert(!pending.adopt(true, true, 1, false));
+    BootHeat stopped;
+    stopped.setup_done();
+    assert(!stopped.adopt(true, false, 1, false)); // OFF cannot report chosen heat.
+    assert(!stopped.adopt(true, true, 1, false));
+    assert(stopped.command());
+  }
+  {
     Recovery r; auto m = mode(); r.begin(0, false); working(r, 120000, m);
     assert(!r.off(120001, m, true)); // Ordinary remote OFF accepted normally.
   }

@@ -89,7 +89,7 @@ substitutions:
   # временем компиляции — чтобы по состоянию сущности сразу видеть, что именно
   # залито на устройство, и не сверять поведение с git вслепую.
   # Поднимать вручную при изменении логики пакета.
-  tion_auto_mode_version: "2026.12.24.1"
+  tion_auto_mode_version: "2026.12.26.1"
 
   # Автономный обход OFF после таймаута платы Tion.
   timeout_off_recovery_enabled: "true"
@@ -128,6 +128,17 @@ tion_timeout_recovery:
 # ---------------------------------------------------------------------------
 esphome:
   on_boot:
+    # TemplateSwitch::setup (798) вызывает turn_on/off даже для значения
+    # по умолчанию. Открываем обработку команд сразу после setup переключателей.
+    - priority: 797
+      then:
+        - lambda: |-
+            id(boot_heat).setup_done();
+            if (id(heater_mode_apply_pending)) {
+              id(heater_mode).publish_state(id(desired_heater_mode));
+            } else {
+              id(desired_heater_mode) = id(heater_mode).state;
+            }
     # Низкий приоритет: выполняется после инициализации компонентов.
     - priority: -100
       then:
@@ -303,6 +314,11 @@ api:
         value: !lambda 'return std::isnan(id(current_fan_speed).state);'
 
 globals:
+  # Только RAM. Не меняем порядок выделения сохранённых настроек ESP8266.
+  - id: boot_heat
+    type: tion_timeout_recovery::BootHeat
+    restore_value: no
+    initial_value: 'tion_timeout_recovery::BootHeat{}'
   # Per-device autonomous state; no HA clock, entities or network required.
   - id: timeout_recovery
     type: tion_timeout_recovery::Recovery
@@ -570,6 +586,16 @@ climate:
     id: tion_climate_current
     internal: true
     on_state:
+      # Синхронизируемся с уже работающей платой ДО проверки pending и
+      # защиты от эха. Явная команда или сохранённый pending приоритетнее.
+      - lambda: |-
+          if (!id(tion_api).has_state()) return;
+          const auto &s = id(tion_api).state();
+          if (!id(boot_heat).adopt(s.errors == 0, s.power_state, s.fan_speed,
+                                   id(heater_mode_apply_pending))) return;
+          id(desired_heater_mode) = s.heater_state;
+          id(heater_mode).publish_state(s.heater_state);
+          id(log_mode_change).execute(s.heater_state ? "boot: heat on from Tion" : "boot: heat off from Tion");
       - script.execute: capture_timeout_recovery_mode
       # Отложенное применение желаемого HEAT/FAN_ONLY.
       #
@@ -656,6 +682,7 @@ climate:
           condition:
             and:
               - lambda: 'return millis() < id(fan_speed_settle_until);'
+              - lambda: 'return !id(boot_heat).waiting();'
               - lambda: 'return !id(heater_mode_apply_pending);'
               - lambda: 'return id(heater_reassert_count) < 3;'
               - lambda: 'return id(tion_climate_current).mode != CLIMATE_MODE_OFF;'
@@ -689,6 +716,7 @@ climate:
             and:
               - lambda: 'return id(tion_climate_current).mode == CLIMATE_MODE_HEAT;'
               - switch.is_off: heater_mode
+              - lambda: 'return !id(boot_heat).waiting();'
               - lambda: 'return !id(heater_mode_apply_pending);'
               # Вне окна устаканивания: внутри него отчёт железа мог быть эхом
               # или побочным эффектом нашей же команды, и его разбирает блок выше.
@@ -709,6 +737,7 @@ climate:
             and:
               - lambda: 'return id(tion_climate_current).mode == CLIMATE_MODE_FAN_ONLY;'
               - switch.is_on: heater_mode
+              - lambda: 'return !id(boot_heat).waiting();'
               - lambda: 'return !id(heater_mode_apply_pending);'
               - lambda: 'return millis() >= id(fan_speed_settle_until) && !id(timeout_recovery).pending();'
           then:
@@ -1125,70 +1154,78 @@ switch:
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
     turn_on_action:
-      - logger.log: "switch.heater_mode: turn_on_action"
-      - script.execute: cancel_timeout_recovery
-      - globals.set:
-          id: desired_heater_mode
-          value: 'true'
       - if:
           condition:
-            lambda: |-
-              const float speed = id(current_fan_speed).state;
-              return id(tion_climate_current).mode == CLIMATE_MODE_FAN_ONLY &&
-                     !std::isnan(speed) &&
-                     static_cast<int>(std::lround(speed)) > 0;
+            lambda: 'return id(boot_heat).command();'
           then:
-            - script.execute:
-                id: log_mode_change
-                reason: "heat on: ha"
-            - climate.control: { id: tion_climate_current, mode: "HEAT" }
-            - script.execute: { id: arm_settle, ms: 5000 }
+            - logger.log: "switch.heater_mode: turn_on_action"
+            - script.execute: cancel_timeout_recovery
             - globals.set:
-                id: heater_mode_apply_pending
-                value: 'false'
-          else:
-            - logger.log: "heater mode desired: on; apply pending"
-            # Команда в железо сейчас не уходит (бризер стоит) — без этой записи
-            # разрыв между «HA показал heat» и реальным режимом Tion не виден.
-            - script.execute:
-                id: log_mode_change
-                reason: "heat on: ha, apply pending"
-            - globals.set:
-                id: heater_mode_apply_pending
+                id: desired_heater_mode
                 value: 'true'
-      - switch.turn_on: power_mode
+            - if:
+                condition:
+                  lambda: |-
+                    const float speed = id(current_fan_speed).state;
+                    return id(tion_climate_current).mode == CLIMATE_MODE_FAN_ONLY &&
+                           !std::isnan(speed) &&
+                           static_cast<int>(std::lround(speed)) > 0;
+                then:
+                  - script.execute:
+                      id: log_mode_change
+                      reason: "heat on: ha"
+                  - climate.control: { id: tion_climate_current, mode: "HEAT" }
+                  - script.execute: { id: arm_settle, ms: 5000 }
+                  - globals.set:
+                      id: heater_mode_apply_pending
+                      value: 'false'
+                else:
+                  - logger.log: "heater mode desired: on; apply pending"
+                  # Команда в железо сейчас не уходит (бризер стоит) — без этой записи
+                  # разрыв между «HA показал heat» и реальным режимом Tion не виден.
+                  - script.execute:
+                      id: log_mode_change
+                      reason: "heat on: ha, apply pending"
+                  - globals.set:
+                      id: heater_mode_apply_pending
+                      value: 'true'
+            - switch.turn_on: power_mode
     turn_off_action:
-      - logger.log: "switch.heater_mode: turn_off_action"
-      - script.execute: cancel_timeout_recovery
-      - globals.set:
-          id: desired_heater_mode
-          value: 'false'
       - if:
           condition:
-            lambda: |-
-              const float speed = id(current_fan_speed).state;
-              return id(tion_climate_current).mode == CLIMATE_MODE_HEAT &&
-                     !std::isnan(speed) &&
-                     static_cast<int>(std::lround(speed)) > 0;
+            lambda: 'return id(boot_heat).command();'
           then:
-            - script.execute:
-                id: log_mode_change
-                reason: "heat off: ha"
-            - climate.control: { id: tion_climate_current, mode: "FAN_ONLY" }
-            - script.execute: { id: arm_settle, ms: 5000 }
+            - logger.log: "switch.heater_mode: turn_off_action"
+            - script.execute: cancel_timeout_recovery
             - globals.set:
-                id: heater_mode_apply_pending
+                id: desired_heater_mode
                 value: 'false'
-          else:
-            - logger.log: "heater mode desired: off; apply pending"
-            # Ровно сценарий issue-006: HA показывает fan_only, Tion помнит HEAT.
-            - script.execute:
-                id: log_mode_change
-                reason: "heat off: ha, apply pending"
-            - globals.set:
-                id: heater_mode_apply_pending
-                value: 'true'
-      - switch.turn_on: power_mode
+            - if:
+                condition:
+                  lambda: |-
+                    const float speed = id(current_fan_speed).state;
+                    return id(tion_climate_current).mode == CLIMATE_MODE_HEAT &&
+                           !std::isnan(speed) &&
+                           static_cast<int>(std::lround(speed)) > 0;
+                then:
+                  - script.execute:
+                      id: log_mode_change
+                      reason: "heat off: ha"
+                  - climate.control: { id: tion_climate_current, mode: "FAN_ONLY" }
+                  - script.execute: { id: arm_settle, ms: 5000 }
+                  - globals.set:
+                      id: heater_mode_apply_pending
+                      value: 'false'
+                else:
+                  - logger.log: "heater mode desired: off; apply pending"
+                  # Ровно сценарий issue-006: HA показывает fan_only, Tion помнит HEAT.
+                  - script.execute:
+                      id: log_mode_change
+                      reason: "heat off: ha, apply pending"
+                  - globals.set:
+                      id: heater_mode_apply_pending
+                      value: 'true'
+            - switch.turn_on: power_mode
 
   # silent_mode — фиксирует скорость на 1 поверх PID.
   # При выключении возвращает скорость к min_fan_speed.

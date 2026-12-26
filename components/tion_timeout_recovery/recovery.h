@@ -1,6 +1,7 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include "boot_heat.h"
 
 namespace tion_timeout_recovery {
 struct Mode {
